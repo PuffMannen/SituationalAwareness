@@ -1,6 +1,7 @@
 import { I18N, MODULE_ID, SOCKET_NAME } from "../constants.mjs";
 import { SETTINGS, getMarkerStyle, getSetting } from "../settings.mjs";
-import { getObservers, getRenderedCenter, hasRestrictedVision, isAlly, sharesSightings } from "../helpers/observers.mjs";
+import { getObservers, getRenderedCenter, gridDistance, hasRestrictedVision, isAlly, sharesSightings }
+  from "../helpers/observers.mjs";
 import { cachePerTask } from "../helpers/cache.mjs";
 import { LastKnownMarker } from "../canvas/last-known-marker.mjs";
 import { ProximityAwareness } from "./proximity-awareness.mjs";
@@ -170,9 +171,10 @@ export class LastKnownPositions {
   /**
    * Settings which decide which tokens are tracked. Read once per task, because tokens refresh
    * every frame while they move.
-   * Proximity is whether sharing is limited to the user's proximity group.
+   * Proximity is whether sharing is limited to the user's proximity group. Range is the sighting
+   * range in grid spaces, 0 for no limit.
    * @type {TaskCache<{enabled: boolean, showForGM: boolean, allies: boolean, dispositions: string,
-   *   share: boolean, proximity: boolean}>}
+   *   share: boolean, proximity: boolean, range: number}>}
    */
   static #trackingSettings = cachePerTask(() => ({
     share: getSetting(SETTINGS.LAST_KNOWN_SHARE),
@@ -180,7 +182,8 @@ export class LastKnownPositions {
     enabled: getSetting(SETTINGS.LAST_KNOWN_ENABLED),
     showForGM: getSetting(SETTINGS.LAST_KNOWN_GM),
     allies: getSetting(SETTINGS.LAST_KNOWN_ALLIES),
-    dispositions: getSetting(SETTINGS.LAST_KNOWN_DISPOSITIONS)
+    dispositions: getSetting(SETTINGS.LAST_KNOWN_DISPOSITIONS),
+    range: getSetting(SETTINGS.LAST_KNOWN_RANGE)
   }));
 
   /**
@@ -389,17 +392,25 @@ export class LastKnownPositions {
     const pending = this.#pendingStore.get(canvas.scene.id);
     this.#pendingStore.delete(canvas.scene.id);
     let dropped = false;
-    for ( const sighting of [...stored, ...(pending?.values() ?? [])] ) {
-      if ( !canvas.scene.tokens.has(sighting.tokenId) || this.#isExpired(sighting) ) {
+    for ( let sighting of [...stored, ...(pending?.values() ?? [])] ) {
+      // Sightings received for this scene while on another were never measured against the range
+      const unchecked = sighting.unchecked;
+      if ( unchecked ) {
+        sighting = {...sighting};
+        delete sighting.unchecked;
+      }
+      if ( !canvas.scene.tokens.has(sighting.tokenId) || this.#isExpired(sighting)
+        || (unchecked && !this.#inRange(sighting)) ) {
         dropped = true;
         continue;
       }
+      if ( unchecked ) dropped = true;
       if ( LastKnownPositions.#isNewer(sighting, this.#sightings.get(sighting.tokenId)) ) {
         this.#sightings.set(sighting.tokenId, sighting);
       }
     }
     this.refresh();
-    // Save what was gathered, without what was dropped
+    // Save what was gathered, without what was dropped, and with the received sightings checked
     if ( pending?.size || dropped ) {
       this.#dirty = true;
       this.#persistSoon();
@@ -531,7 +542,8 @@ export class LastKnownPositions {
     // A token hidden by the GM was removed from play, not lost from sight.
     if ( token.document.hidden || !state.center ) return;
     const sighting = this.#createSighting(token, state, kind);
-    if ( this.#keepsSightings() ) this.#upsert(sighting);
+    if ( this.#keepsSightings() && this.#inRange(sighting) ) this.#upsert(sighting);
+    // Teammates measure the range from their own tokens
     this.#share(sighting);
   }
 
@@ -947,7 +959,8 @@ export class LastKnownPositions {
     let pending = this.#pendingStore.get(sighting.sceneId);
     if ( !pending ) this.#pendingStore.set(sighting.sceneId, pending = new Map());
     if ( !LastKnownPositions.#isNewer(sighting, pending.get(sighting.tokenId)) ) return;
-    pending.set(sighting.tokenId, sighting);
+    // The range is checked once the user opens that scene
+    pending.set(sighting.tokenId, this.#trackingSettings().range ? {...sighting, unchecked: true} : sighting);
     this.#storeSoon();
   }
 
@@ -975,16 +988,35 @@ export class LastKnownPositions {
 
   /**
    * Add a shared sighting on the current scene, unless the token is visible here, not tracked,
-   * or already seen more recently.
+   * beyond the sighting range, or already seen more recently.
    * @param {LastKnownData} sighting
    */
   static #accept(sighting) {
     const token = canvas.tokens.get(sighting.tokenId);
     const kind = token && !token.visible ? this.#trackingKind(token) : null;
-    if ( !kind ) return;
+    if ( !kind || !this.#inRange(sighting) ) return;
     if ( LastKnownPositions.#isNewer(sighting, this.#sightings.get(sighting.tokenId)) ) {
       this.#upsert({...sighting, ally: kind === "ally"});
     }
+  }
+
+  /* -------------------------------------------- */
+
+  /**
+   * Whether a sighting is within the sighting range of a token this user looks through, measured
+   * in a straight line between centers. A user without such tokens has nothing to measure from,
+   * so the range does not apply.
+   * Measured from where each token stands, not where it is drawn: a scene which just opened has
+   * not drawn its tokens in place yet.
+   * @param {{x: number, y: number}} sighting
+   * @returns {boolean}
+   */
+  static #inRange(sighting) {
+    const range = this.#trackingSettings().range;
+    if ( !(range > 0) ) return true;
+    const observers = getObservers();
+    if ( !observers.length ) return true;
+    return observers.some(t => gridDistance(t.document.getCenterPoint(), sighting) <= range);
   }
 
   /* -------------------------------------------- */

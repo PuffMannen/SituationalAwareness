@@ -45,6 +45,7 @@ Allies close to one of your tokens stay visible, even around corners or in darkn
 | Last Known Positions | On | Leave markers where tracked tokens were last seen. |
 | Tracked Tokens | Hostile | Which non-allied tokens leave markers. |
 | Track Allies | On | Leave markers for allies you don't own. |
+| Sighting Range | 0 (no limit) | Leave no marker for a token last seen farther away than this, in grid spaces. |
 | Share Sightings With Party | On | Share markers with the whole party. |
 | Limit Share Sightings To Proximity | Off | Share only within a group of allies in proximity. Needs Proximity Awareness. |
 | Marker Lifetime | 0 (never) | Remove markers after this many rounds. |
@@ -57,7 +58,8 @@ Show Markers to Game Master is set per client. All other settings are world sett
 ## Good to know
 
 - Each player's markers come from their own vision, so players who see differently can have different markers.
-- Proximity is measured in a straight line between token centers.
+- Proximity and Sighting Range are measured in a straight line between token centers.
+- Sighting Range wins over sight. A token seen beyond the range leaves no marker. Markers already left stay when you walk away.
 - If the GM selects tokens where at least one does not **Share Sightings With Party**, sharing is **off**. Foundry merges the vision of all controlled tokens, so tokens without sharing would leak what they see.
 
 ## API
