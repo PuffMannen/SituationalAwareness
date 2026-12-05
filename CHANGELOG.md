@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- Markers no longer appear in the top left corner of a scene. When a scene opened while Foundry was not drawing, as in a background tab, tracking started before tokens were in place, and every token was shared at the corner, hidden ones included.
 - Saved sightings of deleted scenes and tokens are dropped. They were never shown, but stayed in each user's data. Sightings deleted while a user was away are dropped when that user next connects.
 
 ## 0.4.1

@@ -30,6 +30,12 @@ const HEADING_THRESHOLD = 2;
 const ARM_DELAY_MS = 500;
 
 /**
+ * How often to check again whether tokens are drawn in place, while they are not, in milliseconds.
+ * @type {number}
+ */
+const SETTLE_RETRY_MS = 100;
+
+/**
  * Shortest time between two shared positions of one token while it stays in view, in milliseconds.
  * @type {number}
  */
@@ -431,10 +437,19 @@ export class LastKnownPositions {
     const asking = ask || this.#askWhenArmed;
     this.#disarm();
     this.#askWhenArmed = asking;
-    this.#armTimer = setTimeout(() => {
+    const start = () => {
       this.#armTimer = null;
+      if ( !canvas.ready ) {
+        this.#askWhenArmed = false;
+        return;
+      }
+      // Until a token is first refreshed, it stands at the top left corner and counts as visible.
+      // Rendering pauses in a background tab, so the delay alone does not ensure tokens are in place.
+      if ( LastKnownPositions.#refreshPending() ) {
+        this.#armTimer = setTimeout(start, SETTLE_RETRY_MS);
+        return;
+      }
       this.#askWhenArmed = false;
-      if ( !canvas.ready ) return;
       this.#armed = true;
       for ( const token of canvas.tokens.placeables ) {
         this.#states.set(token.id, {visible: token.visible, center: getRenderedCenter(token), direction: null});
@@ -448,7 +463,20 @@ export class LastKnownPositions {
       if ( asking && this.#trackingSettings().share && this.#keepsSightings() ) {
         game.socket.emit(SOCKET_NAME, {action: "request", sceneId: canvas.scene.id});
       }
-    }, ARM_DELAY_MS);
+    };
+    this.#armTimer = setTimeout(start, ARM_DELAY_MS);
+  }
+
+  /* -------------------------------------------- */
+
+  /**
+   * Whether vision or any token still waits to be refreshed, so token positions and visibility
+   * are not yet up to date.
+   * @returns {boolean}
+   */
+  static #refreshPending() {
+    if ( canvas.perception.renderFlags.size ) return true;
+    return canvas.tokens.placeables.some(t => t.renderFlags.size);
   }
 
   /* -------------------------------------------- */
