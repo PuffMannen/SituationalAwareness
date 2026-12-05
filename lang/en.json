@@ -35,6 +35,10 @@
         "Name": "Track Allies",
         "Hint": "Mark the position where an allied token was the last time the player saw it."
       },
+      "lastKnownRange": {
+        "Name": "Sighting Range (grid spaces)",
+        "Hint": "Leave no marker for a token last seen farther than this from the player's tokens. Shared sightings are measured from the receiving player's tokens. The range can be shorter than token sight: a token seen beyond it leaves no marker. Set to 0 for no limit."
+      },
       "lastKnownShare": {
         "Name": "Share Sightings With Party",
         "Hint": "Let other players see a marker for tokens the player is tracking. When the player loses sight of them, the marker stays where it was last seen."

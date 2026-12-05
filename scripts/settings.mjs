@@ -14,6 +14,7 @@ export const SETTINGS = Object.freeze({
   LAST_KNOWN_ENABLED: "lastKnownEnabled",
   LAST_KNOWN_DISPOSITIONS: "lastKnownDispositions",
   LAST_KNOWN_ALLIES: "lastKnownAllies",
+  LAST_KNOWN_RANGE: "lastKnownRange",
   LAST_KNOWN_SHARE: "lastKnownShare",
   LAST_KNOWN_SHARE_PROXIMITY: "lastKnownShareProximity",
   LAST_KNOWN_LIFETIME: "lastKnownLifetime",
@@ -62,6 +63,7 @@ const SETTING_DEPENDENCIES = Object.freeze({
   [SETTINGS.PROXIMITY_WALLS]: v => v[SETTINGS.PROXIMITY_ENABLED],
   [SETTINGS.LAST_KNOWN_DISPOSITIONS]: v => v[SETTINGS.LAST_KNOWN_ENABLED],
   [SETTINGS.LAST_KNOWN_ALLIES]: v => v[SETTINGS.LAST_KNOWN_ENABLED],
+  [SETTINGS.LAST_KNOWN_RANGE]: v => v[SETTINGS.LAST_KNOWN_ENABLED],
   [SETTINGS.LAST_KNOWN_SHARE]: v => v[SETTINGS.LAST_KNOWN_ENABLED],
   [SETTINGS.LAST_KNOWN_SHARE_PROXIMITY]: v => v[SETTINGS.LAST_KNOWN_ENABLED] && v[SETTINGS.LAST_KNOWN_SHARE]
     && v[SETTINGS.PROXIMITY_ENABLED],
@@ -119,6 +121,8 @@ export function registerSettings({refreshVisibility, refreshMarkers, resetTracki
     }
   });
   register(SETTINGS.LAST_KNOWN_ALLIES, {scope: "world", type: Boolean, default: true, onChange: resetTracking});
+  // Applies to sightings recorded from now on. Markers already left stay.
+  register(SETTINGS.LAST_KNOWN_RANGE, {scope: "world", type: Number, default: 0, range: {min: 0, max: 100, step: 1}});
   register(SETTINGS.LAST_KNOWN_SHARE, {scope: "world", type: Boolean, default: true, onChange: resetTracking});
   register(SETTINGS.LAST_KNOWN_SHARE_PROXIMITY, {scope: "world", type: Boolean, default: false, onChange: resetTracking});
   register(SETTINGS.LAST_KNOWN_LIFETIME, {

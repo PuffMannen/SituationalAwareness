@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Sighting Range leaves no marker for a token last seen farther away than this, in grid spaces. Shared sightings are measured from the receiving player's tokens. It is 0, no limit, by default.
+
 ### Fixed
 
 - Saved sightings of deleted scenes and tokens are dropped. They were never shown, but stayed in each user's data. Sightings deleted while a user was away are dropped when that user next connects.
