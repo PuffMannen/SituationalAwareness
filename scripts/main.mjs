@@ -41,6 +41,7 @@ Hooks.once("setup", () => ProximityAwareness.extendTokenClass());
 
 Hooks.once("ready", () => {
   LastKnownPositions.activateSocket();
+  LastKnownPositions.pruneStored();
 
   /**
    * Public API, available as game.modules.get("situational-awareness").api
