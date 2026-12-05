@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Saved sightings of deleted scenes and tokens are dropped. They were never shown, but stayed in each user's data. Sightings deleted while a user was away are dropped when that user next connects.
+
 ## 0.4.1
 
 ### Added

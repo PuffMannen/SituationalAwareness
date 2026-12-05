@@ -212,6 +212,7 @@ export class LastKnownPositions {
     Hooks.on("canvasTearDown", () => this.#onCanvasTearDown());
     Hooks.on("refreshToken", token => this.#onRefreshToken(token));
     Hooks.on("deleteToken", document => this.#onDeleteToken(document));
+    Hooks.on("deleteScene", scene => this.#forgetStored(scene.id));
     Hooks.on("updateToken", (document, changes) => {
       if ( changes.hidden === true ) this.#onDeleteToken(document);
       if ( game.user.isGM && document.object?.controlled && (changes.flags?.[MODULE_ID] || ("sight" in changes)) ) {
@@ -251,6 +252,33 @@ export class LastKnownPositions {
     // Core calls no hook when the GM resets fog of war. The server announces each reset to every
     // connected user with this event, whichever scene they are viewing.
     game.socket.on("resetFog", data => this.#onFogReset(data?.sceneId));
+  }
+
+  /* -------------------------------------------- */
+
+  /**
+   * Drop saved sightings of scenes and tokens which no longer exist. They were deleted while this
+   * user was away, so the hooks which drop them never ran here. Called once the game is ready.
+   */
+  static pruneStored() {
+    const prune = async () => {
+      const changes = {};
+      for ( const [sceneId, stored] of Object.entries(game.user.getFlag(MODULE_ID, FLAG_KEY) ?? {}) ) {
+        const tokens = game.scenes.get(sceneId)?.tokens;
+        const list = Array.isArray(stored) ? stored : [];
+        const kept = tokens ? list.filter(s => tokens.has(s?.tokenId)) : [];
+        if ( kept.length && (kept.length === list.length) ) continue;
+        changes[`flags.${MODULE_ID}.${FLAG_KEY}.${sceneId}`] = kept.length ? kept : _del;
+      }
+      if ( foundry.utils.isEmpty(changes) ) return;
+      try {
+        await game.user.update(changes);
+      }
+      catch(err) {
+        console.error("Situational Awareness | Failed to drop sightings of deleted scenes and tokens", err);
+      }
+    };
+    this.#storeQueue = this.#storeQueue.then(prune);
   }
 
   /* -------------------------------------------- */
@@ -360,14 +388,22 @@ export class LastKnownPositions {
     const stored = game.user.getFlag(MODULE_ID, FLAG_KEY)?.[canvas.scene.id] ?? [];
     const pending = this.#pendingStore.get(canvas.scene.id);
     this.#pendingStore.delete(canvas.scene.id);
+    let dropped = false;
     for ( const sighting of [...stored, ...(pending?.values() ?? [])] ) {
-      if ( !canvas.scene.tokens.has(sighting.tokenId) || this.#isExpired(sighting) ) continue;
+      if ( !canvas.scene.tokens.has(sighting.tokenId) || this.#isExpired(sighting) ) {
+        dropped = true;
+        continue;
+      }
       if ( LastKnownPositions.#isNewer(sighting, this.#sightings.get(sighting.tokenId)) ) {
         this.#sightings.set(sighting.tokenId, sighting);
       }
     }
-    if ( pending?.size ) this.#dirty = true;
     this.refresh();
+    // Save what was gathered, without what was dropped
+    if ( pending?.size || dropped ) {
+      this.#dirty = true;
+      this.#persistSoon();
+    }
     this.#arm({ask: true});
   }
 
@@ -689,22 +725,23 @@ export class LastKnownPositions {
       this.#answerRequest(sceneId);
       return;
     }
-    // Another scene: drop its saved sightings once any save already under way has finished
-    if ( !game.user.getFlag(MODULE_ID, FLAG_KEY)?.[sceneId] ) return;
-    const forget = () => game.user.update({[`flags.${MODULE_ID}.${FLAG_KEY}.${sceneId}`]: _del})
-      .catch(err => console.error("Situational Awareness | Failed to forget sightings", err));
-    this.#storeQueue = this.#storeQueue.then(forget);
+    this.#forgetStored(sceneId);
   }
 
   /* -------------------------------------------- */
 
   /**
    * Remove all knowledge of a token which was deleted or hidden by the GM, since either takes it
-   * out of play.
+   * out of play. A token deleted on another scene leaves nothing behind in the saved sightings.
    * @param {foundry.documents.TokenDocument} document
    */
   static #onDeleteToken(document) {
-    if ( document.parent?.id !== canvas.scene?.id ) return;
+    const sceneId = document.parent?.id;
+    if ( !sceneId ) return;
+    if ( sceneId !== canvas.scene?.id ) {
+      this.#forgetStored(sceneId, document.id);
+      return;
+    }
     clearTimeout(this.#shareTimers.get(document.id)?.timer);
     this.#shareTimers.delete(document.id);
     this.#states.delete(document.id);
@@ -829,6 +866,8 @@ export class LastKnownPositions {
     // A debounced call can fire after the scene changed. Only save a live, modified scene.
     const sceneId = canvas.scene?.id;
     if ( !sceneId || !this.#dirty || !this.#container ) return;
+    // A scene being deleted is torn down after it left the collection. Its sightings go with it.
+    if ( !game.scenes.has(sceneId) ) return;
     this.#dirty = false;
     await this.#writeScene(sceneId, Array.from(this.#sightings.values()));
   }
@@ -842,12 +881,44 @@ export class LastKnownPositions {
    * @returns {Promise<void>}
    */
   static async #writeScene(sceneId, sightings) {
+    // An empty list is removed, so scenes without sightings leave nothing behind
+    const value = sightings.length ? sightings : _del;
     try {
-      await game.user.update({[`flags.${MODULE_ID}.${FLAG_KEY}.${sceneId}`]: sightings});
+      await game.user.update({[`flags.${MODULE_ID}.${FLAG_KEY}.${sceneId}`]: value});
     }
     catch(err) {
       console.error("Situational Awareness | Failed to save sightings", err);
     }
+  }
+
+  /* -------------------------------------------- */
+
+  /**
+   * Drop the saved sightings of a scene which is not being viewed, or the saved sighting of one
+   * token on it, once any save already under way has finished.
+   * @param {string} sceneId
+   * @param {string|null} [tokenId=null]   Only this token's sighting, or the whole scene if null
+   */
+  static #forgetStored(sceneId, tokenId=null) {
+    const pending = this.#pendingStore.get(sceneId);
+    if ( tokenId === null ) this.#pendingStore.delete(sceneId);
+    else pending?.delete(tokenId);
+    const forget = async () => {
+      const stored = game.user.getFlag(MODULE_ID, FLAG_KEY)?.[sceneId];
+      if ( !stored ) return;
+      if ( tokenId === null ) {
+        try {
+          await game.user.update({[`flags.${MODULE_ID}.${FLAG_KEY}.${sceneId}`]: _del});
+        }
+        catch(err) {
+          console.error("Situational Awareness | Failed to forget sightings", err);
+        }
+        return;
+      }
+      if ( !stored.some(s => s.tokenId === tokenId) ) return;
+      await this.#writeScene(sceneId, stored.filter(s => s.tokenId !== tokenId));
+    };
+    this.#storeQueue = this.#storeQueue.then(forget);
   }
 
   /* -------------------------------------------- */
