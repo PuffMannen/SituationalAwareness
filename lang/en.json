@@ -37,7 +37,7 @@
       },
       "lastKnownRange": {
         "Name": "Sighting Range (grid spaces)",
-        "Hint": "Leave no marker for a token last seen farther than this from the player's tokens. Shared sightings are measured from the receiving player's tokens. The range can be shorter than token sight: a token seen beyond it leaves no marker. Set to 0 for no limit."
+        "Hint": "Limit tracking to this range from the player's tokens. Shared sightings are measured from the receiving player's tokens. Set to 0 for no limit."
       },
       "lastKnownShare": {
         "Name": "Share Sightings With Party",
