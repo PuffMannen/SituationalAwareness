@@ -1,6 +1,6 @@
 {
   "name": "situational-awareness",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "private": true,
   "description": "Fog of War enhancements for Foundry Virtual Tabletop.",
   "type": "module",
