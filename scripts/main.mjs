@@ -5,6 +5,7 @@
  */
 
 import { I18N, MODULE_ID } from "./constants.mjs";
+import { api } from "./api.mjs";
 import { disableInapplicableSettings, registerSettings } from "./settings.mjs";
 import { ProximityAwareness } from "./features/proximity-awareness.mjs";
 import { LastKnownPositions } from "./features/last-known-positions.mjs";
@@ -35,27 +36,17 @@ Hooks.once("init", () => {
 
 // Systems replace CONFIG.Token.objectClass during their own init. Extending it in setup
 // layers this module on top of the system's class instead of overwriting it.
-Hooks.once("setup", () => ProximityAwareness.extendTokenClass());
+Hooks.once("setup", () => {
+  ProximityAwareness.extendTokenClass();
+  // Set before ready, so every module finds it in its own ready hook whatever the load order.
+  game.modules.get(MODULE_ID).api = api;
+});
 
 /* -------------------------------------------- */
 
 Hooks.once("ready", () => {
   LastKnownPositions.activateSocket();
   LastKnownPositions.pruneStored();
-
-  /**
-   * Public API, available as game.modules.get("situational-awareness").api
-   */
-  game.modules.get(MODULE_ID).api = Object.freeze({
-    clearMarkers: () => LastKnownPositions.clear(),
-    getSightings: () => LastKnownPositions.getSightings(),
-    debugMarkers: () => LastKnownPositions.debug(),
-    isProximityAware: token => ProximityAwareness.isAware(token),
-    refresh: () => {
-      ProximityAwareness.refresh();
-      LastKnownPositions.refresh();
-    }
-  });
 });
 
 /* -------------------------------------------- */

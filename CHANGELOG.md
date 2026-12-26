@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Modules and macros can follow sightings through three new hooks: `situational-awareness.sightingCreated`, `sightingUpdated` and `sightingRemoved`. Removal gives a reason.
+- New API methods: `getSighting`, `removeSighting` and `getProximityGroup`. Sightings include their age in rounds.
+- API methods that take a token accept a Token, a TokenDocument or a token id.
+- `clearMarkers({notify: false})` clears markers without a notification.
+
+### Fixed
+
+- The API is available from the `setup` hook on. Modules whose `ready` hook ran first found nothing.
+
 ## 0.4.2
 
 ### Added

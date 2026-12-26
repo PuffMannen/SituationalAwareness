@@ -37,9 +37,10 @@ module.json                          Manifest
 tools/build.mjs                      Build, zip and deploy script
 .github/workflows/release.yml        Publishes a release for each version tag
 lang/en.json                         English strings
-scripts/main.mjs                     Entry point: hooks, keybinding, scene control, API
+scripts/main.mjs                     Entry point: hooks, keybinding, scene control
+scripts/api.mjs                      Public API
 scripts/settings.mjs                 Setting registration
-scripts/constants.mjs                Module id, socket name
+scripts/constants.mjs                Module id, socket name, public hook names
 scripts/helpers/observers.mjs        Which tokens the user sees through, distances, wall tests
 scripts/helpers/cache.mjs            Values computed once per task, such as settings read during a refresh
 scripts/features/proximity-awareness.mjs
