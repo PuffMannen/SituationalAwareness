@@ -504,6 +504,8 @@ export class LastKnownPositions {
         if ( this.#sightings.has(token.id) ) this.#remove(token.id, "seen");
         this.#shareSoon(token.id);
       }
+      // Restored markers were drawn before tracking started, so their spots are not checked yet
+      this.#checkSpots();
       // Everyone in the user's proximity group counts as just met
       this.#checkGroup();
       // Tokens teammates see may not move for a while, so they would not be shared otherwise.
@@ -926,6 +928,8 @@ export class LastKnownPositions {
     this.#drawMarker(sighting);
     this.#dirty = true;
     this.#persistSoon();
+    // The next vision refresh may already reveal the spot, so note now whether it is out of sight
+    this.#checkSpots();
     Hooks.callAll(hook, this.#export(sighting));
   }
 
