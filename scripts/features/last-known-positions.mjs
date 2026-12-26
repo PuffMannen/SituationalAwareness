@@ -1,4 +1,4 @@
-import { I18N, MODULE_ID, SOCKET_NAME } from "../constants.mjs";
+import { HOOKS, I18N, MODULE_ID, SOCKET_NAME } from "../constants.mjs";
 import { SETTINGS, getMarkerStyle, getSetting } from "../settings.mjs";
 import { getObservers, getRenderedCenter, gridDistance, hasRestrictedVision, isAlly, sharesSightings }
   from "../helpers/observers.mjs";
@@ -59,6 +59,13 @@ const FADE_MS = 1000;
  * @property {boolean} away          Whether the spot has been out of sight since the marker appeared
  * @property {number|null} timer     Pending timeout which starts the fade
  * @property {boolean} fading        Whether the marker is fading out
+ */
+
+/**
+ * Why a sighting was removed: the token was seen again, its spot was seen empty, it outlived the
+ * marker lifetime, the GM reset fog of war, the token was deleted or hidden, the settings or the
+ * token no longer allow tracking it, or the user or a script cleared it.
+ * @typedef {"seen"|"spotEmpty"|"expired"|"fogReset"|"tokenRemoved"|"untracked"|"cleared"} RemovalReason
  */
 
 /**
@@ -296,21 +303,59 @@ export class LastKnownPositions {
 
   /**
    * The sightings currently held for the active scene.
-   * @returns {LastKnownData[]}
+   * @returns {(LastKnownData & {age: number})[]}
    */
   static getSightings() {
-    return Array.from(this.#sightings.values(), s => foundry.utils.deepClone(s));
+    return Array.from(this.#sightings.values(), s => this.#export(s));
+  }
+
+  /* -------------------------------------------- */
+
+  /**
+   * The sighting currently held of one token on the active scene.
+   * @param {string} tokenId
+   * @returns {(LastKnownData & {age: number})|null}
+   */
+  static getSighting(tokenId) {
+    const sighting = this.#sightings.get(tokenId);
+    return sighting ? this.#export(sighting) : null;
+  }
+
+  /* -------------------------------------------- */
+
+  /**
+   * Remove the marker of one token on the current scene for this user.
+   * @param {string} tokenId
+   * @returns {boolean}   Whether there was a marker to remove
+   */
+  static removeSighting(tokenId) {
+    if ( !this.#sightings.has(tokenId) ) return false;
+    this.#remove(tokenId, "cleared");
+    return true;
+  }
+
+  /* -------------------------------------------- */
+
+  /**
+   * Copy a sighting for use outside this module, with its age in rounds.
+   * @param {LastKnownData} sighting
+   * @returns {LastKnownData & {age: number}}
+   */
+  static #export(sighting) {
+    return {...foundry.utils.deepClone(sighting), age: this.#ageInRounds(sighting)};
   }
 
   /* -------------------------------------------- */
 
   /**
    * Remove every marker on the current scene for this user.
+   * @param {object} [options]
+   * @param {boolean} [options.notify=true]   Show a notification
    */
-  static clear() {
+  static clear({notify=true}={}) {
     if ( !canvas.ready ) return;
-    for ( const tokenId of Array.from(this.#sightings.keys()) ) this.#remove(tokenId);
-    ui.notifications.info(game.i18n.localize(`${I18N}.Notifications.MarkersCleared`));
+    for ( const tokenId of Array.from(this.#sightings.keys()) ) this.#remove(tokenId, "cleared");
+    if ( notify ) ui.notifications.info(game.i18n.localize(`${I18N}.Notifications.MarkersCleared`));
   }
 
   /* -------------------------------------------- */
@@ -352,11 +397,13 @@ export class LastKnownPositions {
     for ( const sighting of Array.from(this.#sightings.values()) ) {
       const token = canvas.tokens.get(sighting.tokenId);
       const kind = token ? this.#kindOf(token) : null;
-      if ( !kind || this.#isExpired(sighting) ) this.#remove(sighting.tokenId);
+      if ( !kind ) this.#remove(sighting.tokenId, "untracked");
+      else if ( this.#isExpired(sighting) ) this.#remove(sighting.tokenId, "expired");
       else if ( sighting.ally !== (kind === "ally") ) {
         sighting.ally = kind === "ally";
         this.#dirty = true;
         this.#persistSoon();
+        Hooks.callAll(HOOKS.SIGHTING_UPDATED, this.#export(sighting));
       }
     }
     for ( const marker of this.#markers.values() ) marker.destroy({children: true});
@@ -454,7 +501,7 @@ export class LastKnownPositions {
       for ( const token of canvas.tokens.placeables ) {
         this.#states.set(token.id, {visible: token.visible, center: getRenderedCenter(token), direction: null});
         if ( !token.visible || !this.#trackingKind(token) ) continue;
-        if ( this.#sightings.has(token.id) ) this.#remove(token.id);
+        if ( this.#sightings.has(token.id) ) this.#remove(token.id, "seen");
         this.#shareSoon(token.id);
       }
       // Everyone in the user's proximity group counts as just met
@@ -553,7 +600,7 @@ export class LastKnownPositions {
       }
       state.center = center;
       state.visible = true;
-      if ( this.#sightings.has(token.id) ) this.#remove(token.id);
+      if ( this.#sightings.has(token.id) ) this.#remove(token.id, "seen");
       const shared = state.shared;
       if ( !shared || (Math.hypot(center.x - shared.x, center.y - shared.y) >= HEADING_THRESHOLD) ) {
         this.#shareSoon(token.id);
@@ -760,7 +807,7 @@ export class LastKnownPositions {
     if ( !sceneId ) return;
     this.#pendingStore.delete(sceneId);
     if ( canvas.ready && (sceneId === canvas.scene?.id) ) {
-      for ( const tokenId of Array.from(this.#sightings.keys()) ) this.#remove(tokenId);
+      for ( const tokenId of Array.from(this.#sightings.keys()) ) this.#remove(tokenId, "fogReset");
       for ( const state of this.#states.values() ) state.shared = null;
       this.#answerRequest(sceneId);
       return;
@@ -785,7 +832,7 @@ export class LastKnownPositions {
     clearTimeout(this.#shareTimers.get(document.id)?.timer);
     this.#shareTimers.delete(document.id);
     this.#states.delete(document.id);
-    if ( this.#sightings.has(document.id) ) this.#remove(document.id);
+    if ( this.#sightings.has(document.id) ) this.#remove(document.id, "tokenRemoved");
   }
 
   /* -------------------------------------------- */
@@ -871,6 +918,7 @@ export class LastKnownPositions {
    * @param {LastKnownData} sighting
    */
   static #upsert(sighting) {
+    const hook = this.#sightings.has(sighting.tokenId) ? HOOKS.SIGHTING_UPDATED : HOOKS.SIGHTING_CREATED;
     this.#sightings.set(sighting.tokenId, sighting);
     this.#markers.get(sighting.tokenId)?.destroy({children: true});
     this.#markers.delete(sighting.tokenId);
@@ -878,6 +926,7 @@ export class LastKnownPositions {
     this.#drawMarker(sighting);
     this.#dirty = true;
     this.#persistSoon();
+    Hooks.callAll(hook, this.#export(sighting));
   }
 
   /* -------------------------------------------- */
@@ -885,14 +934,19 @@ export class LastKnownPositions {
   /**
    * Remove a sighting and its marker from the current scene.
    * @param {string} tokenId
+   * @param {RemovalReason} reason
    */
-  static #remove(tokenId) {
+  static #remove(tokenId, reason) {
+    // A listener may have removed it already, while a caller goes through a list of sightings
+    const sighting = this.#sightings.get(tokenId);
+    if ( !sighting ) return;
     this.#sightings.delete(tokenId);
     this.#markers.get(tokenId)?.destroy({children: true});
     this.#markers.delete(tokenId);
     this.#forgetSpot(tokenId);
     this.#dirty = true;
     this.#persistSoon();
+    Hooks.callAll(HOOKS.SIGHTING_REMOVED, this.#export(sighting), reason);
   }
 
   /* -------------------------------------------- */
@@ -1145,7 +1199,7 @@ export class LastKnownPositions {
     spot.fading = true;
     try {
       const completed = await marker.fadeOut(FADE_MS);
-      if ( completed && (this.#markers.get(tokenId) === marker) ) this.#remove(tokenId);
+      if ( completed && (this.#markers.get(tokenId) === marker) ) this.#remove(tokenId, "spotEmpty");
     }
     catch(err) {
       console.error("Situational Awareness | Failed to fade marker", err);

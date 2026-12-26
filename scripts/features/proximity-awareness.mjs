@@ -39,6 +39,16 @@ export class ProximityAwareness {
   /* -------------------------------------------- */
 
   /**
+   * Whether proximity awareness is on.
+   * @type {boolean}
+   */
+  static get enabled() {
+    return this.#context().enabled;
+  }
+
+  /* -------------------------------------------- */
+
+  /**
    * The detection filter assigned to tokens revealed by proximity.
    *
    * Core draws token images beneath the fog of war. When a token has a detection filter, core

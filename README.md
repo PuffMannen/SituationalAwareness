@@ -64,13 +64,43 @@ Show Markers to Game Master is set per client. All other settings are world sett
 
 ## API
 
+Available from the `setup` hook on. Everything covers only the current user and the scene they are viewing. A `token` can be a Token, a TokenDocument or a token id.
+
 ```js
 const api = game.modules.get("situational-awareness").api;
-api.clearMarkers();           // Remove this user's markers on the current scene
-api.getSightings();           // Sighting data for the current scene
-api.isProximityAware(token);  // Whether proximity keeps this token visible
-api.refresh();                // Re-evaluate all features
+api.getSightings();                  // This user's sightings
+api.getSighting(token);              // One token's sighting, or null
+api.removeSighting(token);           // Remove one marker, returns whether there was one
+api.clearMarkers({notify: false});   // Remove every marker. Notifies unless notify is false
+api.isProximityAware(token);         // Whether an ally is in proximity, even if also in plain sight
+api.getProximityGroup(token);        // Tokens linked to this one through proximity, itself included
+api.getProximityGroup();             // The same for the tokens this user looks through
+api.refresh();                       // Re-evaluate all features
 ```
+
+A sighting is a copy. It holds `tokenId`, `sceneId`, the center `x` and `y`, `direction` in radians or null, `ally`, and `age` in rounds, among others.
+
+### Hooks
+
+```js
+Hooks.on("situational-awareness.sightingCreated", sighting => {});
+Hooks.on("situational-awareness.sightingUpdated", sighting => {});
+Hooks.on("situational-awareness.sightingRemoved", (sighting, reason) => {});
+```
+
+| Reason | The marker was removed because |
+| --- | --- |
+| `seen` | The user sees the token again. |
+| `spotEmpty` | The user saw its spot empty. |
+| `expired` | It reached Marker Lifetime. |
+| `fogReset` | The GM reset fog of war. |
+| `tokenRemoved` | The token was deleted or hidden. |
+| `untracked` | The token is no longer tracked, for example after a settings change. |
+| `cleared` | The user or a script cleared it. |
+
+- Hooks run on each client whose own markers change, so one event can run them for several players. The GM's client runs them only with Show Markers to Game Master on.
+- `sightingUpdated` runs up to four times a second for each teammate who sees a moving token.
+- Opening or leaving a scene runs no hooks for its saved markers. Read them with `getSightings()` once the canvas is ready.
 
 To build or contribute, see [CONTRIBUTING.md](CONTRIBUTING.md).
 

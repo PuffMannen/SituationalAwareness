@@ -23,6 +23,16 @@ export const I18N = "SITAWARE";
 export const SHARE_FLAG = "shareSightings";
 
 /**
+ * Hooks called on this client when one of the user's sightings changes. Part of the public API.
+ * @enum {string}
+ */
+export const HOOKS = Object.freeze({
+  SIGHTING_CREATED: `${MODULE_ID}.sightingCreated`,
+  SIGHTING_UPDATED: `${MODULE_ID}.sightingUpdated`,
+  SIGHTING_REMOVED: `${MODULE_ID}.sightingRemoved`
+});
+
+/**
  * Upper bound for any render texture this module allocates, matching the core visibility texture limit.
  * @type {number}
  */
