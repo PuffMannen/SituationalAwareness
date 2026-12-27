@@ -33,6 +33,12 @@ export const HOOKS = Object.freeze({
 });
 
 /**
+ * The user query with which a GM reports a sighting to a user.
+ * @type {string}
+ */
+export const REPORT_QUERY = `${MODULE_ID}.reportSighting`;
+
+/**
  * Upper bound for any render texture this module allocates, matching the core visibility texture limit.
  * @type {number}
  */

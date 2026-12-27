@@ -13,6 +13,7 @@
  * @property {number} worldTime        game.time.worldTime at the sighting
  * @property {{id: string, round: number}|null} combat   Active combat at the sighting
  * @property {number} seenAt           Real-world timestamp of the sighting, on the server clock so users agree on order
+ * @property {boolean} [reported]     Whether a GM reported it through the API, instead of anyone seeing the token
  * @property {boolean} [unchecked]     Received for a scene the user was not viewing, so not yet measured against
  *                                     the sighting range
  */

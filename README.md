@@ -64,12 +64,13 @@ Show Markers to Game Master is set per client. All other settings are world sett
 
 ## API
 
-Available from the `setup` hook on. Everything covers only the current user and the scene they are viewing. A `token` can be a Token, a TokenDocument or a token id.
+Available from the `setup` hook on. Except for `reportSighting`, everything covers only the current user and the scene they are viewing. A `token` can be a Token, a TokenDocument or a token id.
 
 ```js
 const api = game.modules.get("situational-awareness").api;
 api.getSightings();                  // This user's sightings
 api.getSighting(token);              // One token's sighting, or null
+await api.reportSighting(token, {x, y, users}); // GM only: place a marker for players
 api.removeSighting(token);           // Remove one marker, returns whether there was one
 api.clearMarkers({notify: false});   // Remove every marker. Notifies unless notify is false
 api.isProximityAware(token);         // Whether an ally is in proximity, even if also in plain sight
@@ -78,7 +79,27 @@ api.getProximityGroup();             // The same for the tokens this user looks 
 api.refresh();                       // Re-evaluate all features
 ```
 
-A sighting is a copy. It holds `tokenId`, `sceneId`, the center `x` and `y`, `direction` in radians or null, `ally`, and `age` in rounds, among others.
+A sighting is a copy. It holds `tokenId`, `sceneId`, the center `x` and `y`, `direction` in radians or null, `ally`, `reported`, and `age` in rounds, among others.
+
+### Reporting a sighting
+
+As GM, `reportSighting` places a marker for players who never saw the token, such as when a scout or a spell finds it:
+
+```js
+await api.reportSighting(token);                            // Where the token stands, to every connected player
+await api.reportSighting(token, {x: 1200, y: 800, users}); // Elsewhere, to some users or user ids
+```
+
+`x` and `y` are the center of the marker. The report ignores Tracked Tokens, Sighting Range and the sharing settings, and is not passed on to other players. It replaces the marker a player already has. It clears like any other marker. The result is a Map from each user to what happened:
+
+| Result | Meaning |
+| --- | --- |
+| `placed` | The marker was placed. |
+| `stored` | The player is viewing another scene, and gets the marker on opening this one. |
+| `visible` | The player already sees the token, so nothing changed. |
+| `disabled` | Last Known Positions is off, or the user is a GM without Show Markers to Game Master. |
+| `offline` | The user is not connected. |
+| `failed` | The user's client did not answer or refused it. |
 
 ### Hooks
 

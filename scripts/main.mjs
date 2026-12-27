@@ -29,6 +29,7 @@ Hooks.once("init", () => {
   });
 
   LastKnownPositions.registerHooks();
+  LastKnownPositions.registerQuery();
   registerShareControls();
 });
 

@@ -1,6 +1,6 @@
 # Contributing
 
-Situational Awareness is a Foundry VTT V14 module. It is built only on the public client API: hooks, settings, user flags, the module socket and `CONFIG.Token.objectClass`.
+Situational Awareness is a Foundry VTT V14 module. It is built only on the public client API: hooks, settings, user flags, the module socket, user queries and `CONFIG.Token.objectClass`.
 
 ## Building
 
@@ -40,7 +40,7 @@ lang/en.json                         English strings
 scripts/main.mjs                     Entry point: hooks, keybinding, scene control
 scripts/api.mjs                      Public API
 scripts/settings.mjs                 Setting registration
-scripts/constants.mjs                Module id, socket name, public hook names
+scripts/constants.mjs                Module id, socket, query and public hook names
 scripts/helpers/observers.mjs        Which tokens the user sees through, distances, wall tests
 scripts/helpers/cache.mjs            Values computed once per task, such as settings read during a refresh
 scripts/features/proximity-awareness.mjs
