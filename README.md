@@ -99,7 +99,7 @@ await api.reportSighting(token, {x: 1200, y: 800, users}); // Elsewhere, to some
 | `visible` | The player already sees the token, so nothing changed. |
 | `disabled` | Last Known Positions is off, or the user is a GM without Show Markers to Game Master. |
 | `offline` | The user is not connected. |
-| `failed` | The user's client did not answer or refused it. |
+| `failed` | The user's client did not answer, refused it or could not save it. |
 
 ### Hooks
 
