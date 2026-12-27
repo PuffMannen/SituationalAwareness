@@ -14,6 +14,7 @@
 
 - The API is available from the `setup` hook on. Modules whose `ready` hook ran first found nothing.
 - A marker no longer stays on an empty spot which comes into view right after the marker appeared, such as by opening a door.
+- Saved markers no longer block newer shared sightings of the same token after the world is relaunched.
 
 ## 0.4.2
 
