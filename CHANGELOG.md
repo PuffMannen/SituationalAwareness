@@ -6,6 +6,7 @@
 
 - Modules and macros can follow sightings through three new hooks: `situational-awareness.sightingCreated`, `sightingUpdated` and `sightingRemoved`. Removal gives a reason.
 - New API methods: `getSighting`, `removeSighting` and `getProximityGroup`. Sightings include their age in rounds.
+- `reportSighting` lets a GM's macro or module place a marker for players, such as when a scout or a spell finds a token. It works whatever the tracking and sharing settings are.
 - API methods that take a token accept a Token, a TokenDocument or a token id.
 - `clearMarkers({notify: false})` clears markers without a notification.
 

@@ -1,4 +1,4 @@
-import { HOOKS, I18N, MODULE_ID, SOCKET_NAME } from "../constants.mjs";
+import { HOOKS, I18N, MODULE_ID, REPORT_QUERY, SOCKET_NAME } from "../constants.mjs";
 import { SETTINGS, getMarkerStyle, getSetting } from "../settings.mjs";
 import { getObservers, getRenderedCenter, gridDistance, hasRestrictedVision, isAlly, sharesSightings }
   from "../helpers/observers.mjs";
@@ -52,6 +52,19 @@ const STORE_DELAY_MS = 1000;
  * @type {number}
  */
 const FADE_MS = 1000;
+
+/**
+ * How long to wait for a user to answer a reported sighting, in milliseconds.
+ * @type {number}
+ */
+const REPORT_TIMEOUT_MS = 10000;
+
+/**
+ * What became of a sighting reported to a user: a marker was placed, it was saved for a scene the
+ * user is not viewing, the user already sees the token, the user keeps no markers, the user is not
+ * connected, or the user's client did not answer, refused it or could not save it.
+ * @typedef {"placed"|"stored"|"visible"|"disabled"|"offline"|"failed"} ReportResult
+ */
 
 /**
  * Per-marker state used to clear markers whose spot is seen empty.
@@ -163,17 +176,24 @@ export class LastKnownPositions {
   static #groupCache = null;
 
   /**
-   * Saves of sightings shared for other scenes, run one at a time so none overwrites another.
+   * Every change to the saved sightings, run one at a time so none overwrites another.
    * @type {Promise<void>}
    */
   static #storeQueue = Promise.resolve();
 
   /**
-   * Shared sightings for other scenes waiting to be saved, by scene id, then token id.
+   * Sightings for other scenes waiting to be saved, by scene id, then token id. Each stays here
+   * until its save is done, so a scene opened meanwhile finds it here or among the saved ones.
    * Teammates share positions several times a second, so they are saved in batches.
    * @type {Map<string, Map<string, LastKnownData>>}
    */
   static #pendingStore = new Map();
+
+  /**
+   * Sightings for other scenes whose save failed.
+   * @type {WeakSet<LastKnownData>}
+   */
+  static #unsaved = new WeakSet();
 
   /**
    * Debounced save of the pending sightings for other scenes.
@@ -273,6 +293,19 @@ export class LastKnownPositions {
   /* -------------------------------------------- */
 
   /**
+   * Accept sightings reported by a GM. The server names the sender of a query, unlike the contents
+   * of a message, so a player cannot pose as the GM.
+   */
+  static registerQuery() {
+    CONFIG.queries[REPORT_QUERY] = (sighting, {user}) => {
+      if ( !user?.isGM ) throw new Error("Only a GM can report sightings");
+      return this.#receiveReport(sighting);
+    };
+  }
+
+  /* -------------------------------------------- */
+
+  /**
    * Drop saved sightings of scenes and tokens which no longer exist. They were deleted while this
    * user was away, so the hooks which drop them never ran here. Called once the game is ready.
    */
@@ -294,7 +327,7 @@ export class LastKnownPositions {
         console.error("Situational Awareness | Failed to drop sightings of deleted scenes and tokens", err);
       }
     };
-    this.#storeQueue = this.#storeQueue.then(prune);
+    this.#enqueue(prune);
   }
 
   /* -------------------------------------------- */
@@ -361,6 +394,49 @@ export class LastKnownPositions {
   /* -------------------------------------------- */
 
   /**
+   * Report a sighting of a token to users, as a GM.
+   * @param {foundry.documents.TokenDocument} document
+   * @param {object} [options]
+   * @param {number} [options.x]    Center of the marker, by default where the token stands
+   * @param {number} [options.y]
+   * @param {Iterable<foundry.documents.User|string>} [options.users]   By default every connected player
+   * @returns {Promise<Map<foundry.documents.User, ReportResult>>}
+   */
+  static async report(document, {x, y, users}={}) {
+    if ( !game.user.isGM ) throw new Error("Situational Awareness | Only a GM can report sightings");
+    const center = document.getCenterPoint();
+    const at = {x: x ?? center.x, y: y ?? center.y};
+    if ( !Number.isFinite(at.x) || !Number.isFinite(at.y) ) {
+      throw new Error("Situational Awareness | The position of a reported sighting must be numbers");
+    }
+    const recipients = users ? Array.from(users, u => {
+      const user = game.users.get(typeof u === "string" ? u : u?.id);
+      if ( !user ) throw new Error(`Situational Awareness | No user to report a sighting to: ${u}`);
+      return user;
+    }) : game.users.filter(u => u.active && !u.isGM);
+    const sighting = this.#sightingData(document, {
+      center: at,
+      size: document.getSize(),
+      ally: isAlly({document, actor: document.actor}),
+      reported: true
+    });
+    const send = async user => {
+      if ( user.isSelf ) return this.#receiveReport(sighting);
+      if ( !user.active ) return "offline";
+      try {
+        return await user.query(REPORT_QUERY, sighting, {timeout: REPORT_TIMEOUT_MS});
+      }
+      catch(err) {
+        console.warn(`Situational Awareness | Failed to report a sighting to ${user.name}`, err);
+        return user.active ? "failed" : "offline";
+      }
+    };
+    return new Map(await Promise.all(recipients.map(async user => [user, await send(user)])));
+  }
+
+  /* -------------------------------------------- */
+
+  /**
    * Describe the rendered markers, for troubleshooting from the browser console.
    * @returns {object}
    */
@@ -396,7 +472,9 @@ export class LastKnownPositions {
     if ( !canvas.ready || !this.#container ) return;
     for ( const sighting of Array.from(this.#sightings.values()) ) {
       const token = canvas.tokens.get(sighting.tokenId);
-      const kind = token ? this.#kindOf(token) : null;
+      let kind = token ? this.#kindOf(token) : null;
+      // A reported sighting stays whether or not its token is tracked
+      if ( token && sighting.reported ) kind ??= isAlly(token) ? "ally" : "enemy";
       if ( !kind ) this.#remove(sighting.tokenId, "untracked");
       else if ( this.#isExpired(sighting) ) this.#remove(sighting.tokenId, "expired");
       else if ( sighting.ally !== (kind === "ally") ) {
@@ -458,7 +536,7 @@ export class LastKnownPositions {
         continue;
       }
       if ( unchecked ) dropped = true;
-      if ( LastKnownPositions.#isNewer(sighting, this.#sightings.get(sighting.tokenId)) ) {
+      if ( LastKnownPositions.#replaces(sighting, this.#sightings.get(sighting.tokenId)) ) {
         this.#sightings.set(sighting.tokenId, sighting);
       }
     }
@@ -500,6 +578,7 @@ export class LastKnownPositions {
       this.#armed = true;
       for ( const token of canvas.tokens.placeables ) {
         this.#states.set(token.id, {visible: token.visible, center: getRenderedCenter(token), direction: null});
+        this.#clearReported(token);
         if ( !token.visible || !this.#trackingKind(token) ) continue;
         if ( this.#sightings.has(token.id) ) this.#remove(token.id, "seen");
         this.#shareSoon(token.id);
@@ -588,6 +667,7 @@ export class LastKnownPositions {
   static #onRefreshToken(token) {
     if ( !this.#armed || token.isPreview ) return;
     if ( this.#trackingSettings().proximity ) this.#checkGroupSoon();
+    this.#clearReported(token);
     const kind = this.#trackingKind(token);
     if ( !kind ) return;
     const state = this.#states.get(token.id) ?? {visible: false, center: null, direction: null};
@@ -622,6 +702,29 @@ export class LastKnownPositions {
     if ( this.#keepsSightings() && this.#inRange(sighting) ) this.#upsert(sighting);
     // Teammates measure the range from their own tokens
     this.#share(sighting);
+  }
+
+  /* -------------------------------------------- */
+
+  /**
+   * Whether the user has found a token, so a reported sighting of it is of no use. A GM who sees the
+   * whole scene, not looking through any token, has not found anything.
+   * @param {foundry.canvas.placeables.Token} token
+   * @returns {boolean}
+   */
+  static #hasFound(token) {
+    return token.visible && (!game.user.isGM || hasRestrictedVision());
+  }
+
+  /* -------------------------------------------- */
+
+  /**
+   * Remove the reported sighting of a token in view. Its token may not be tracked, so tracking alone
+   * would not clear it.
+   * @param {foundry.canvas.placeables.Token} token
+   */
+  static #clearReported(token) {
+    if ( this.#sightings.get(token.id)?.reported && this.#hasFound(token) ) this.#remove(token.id, "seen");
   }
 
   /* -------------------------------------------- */
@@ -675,7 +778,7 @@ export class LastKnownPositions {
   /**
    * Send every marker this user holds on the scene to their proximity group, received ones
    * included, along with the tracked tokens in view. Receivers keep whichever sighting of each
-   * token is newest. The GM's own markers may come from tokens which do not share, so the GM never
+   * token is newest. Reported sightings stay with the users they were reported to. The GM's own markers may come from tokens which do not share, so the GM never
    * sends them.
    * @param {object} [options]
    * @param {boolean} [options.reply=false]   Whether this answers a sync, which is not answered again
@@ -683,7 +786,7 @@ export class LastKnownPositions {
   static #sendSync({reply=false}={}) {
     if ( game.user.isGM || !this.#mayShare() || !this.#trackingSettings().proximity ) return;
     // Tracked tokens in view are not among the markers, and may not move to be shared again
-    const sightings = new Map(this.#sightings);
+    const sightings = new Map(Array.from(this.#sightings).filter(([, s]) => !s.reported));
     for ( const token of canvas.tokens.placeables ) {
       const state = this.#states.get(token.id);
       if ( !token.visible || !state?.visible || !state.center ) continue;
@@ -893,21 +996,44 @@ export class LastKnownPositions {
    * @returns {LastKnownData}
    */
   static #createSighting(token, state, kind) {
+    return this.#sightingData(token.document, {
+      center: state.center,
+      size: {width: token.w, height: token.h},
+      direction: state.direction,
+      ally: kind === "ally"
+    });
+  }
+
+  /* -------------------------------------------- */
+
+  /**
+   * Build sighting data for a token, dated now.
+   * @param {foundry.documents.TokenDocument} document
+   * @param {object} sighting
+   * @param {{x: number, y: number}} sighting.center
+   * @param {{width: number, height: number}} sighting.size   Token size in pixels
+   * @param {number|null} [sighting.direction=null]
+   * @param {boolean} sighting.ally
+   * @param {boolean} [sighting.reported=false]
+   * @returns {LastKnownData}
+   */
+  static #sightingData(document, {center, size, direction=null, ally, reported=false}) {
     const combat = game.combat?.started ? {id: game.combat.id, round: game.combat.round} : null;
     return {
-      tokenId: token.id,
-      sceneId: canvas.scene.id,
-      x: state.center.x,
-      y: state.center.y,
-      width: token.w,
-      height: token.h,
-      direction: state.direction,
-      disposition: token.document.disposition,
-      ally: kind === "ally",
-      img: token.document.texture?.src ?? null,
+      tokenId: document.id,
+      sceneId: document.parent.id,
+      x: center.x,
+      y: center.y,
+      width: size.width,
+      height: size.height,
+      direction,
+      disposition: document.disposition,
+      ally,
+      img: document.texture?.src ?? null,
       worldTime: game.time.worldTime,
       combat,
-      seenAt: game.time.serverTime
+      seenAt: game.time.serverTime,
+      reported
     };
   }
 
@@ -967,7 +1093,25 @@ export class LastKnownPositions {
     // A scene being deleted is torn down after it left the collection. Its sightings go with it.
     if ( !game.scenes.has(sceneId) ) return;
     this.#dirty = false;
-    await this.#writeScene(sceneId, Array.from(this.#sightings.values()));
+    const sightings = Array.from(this.#sightings.values());
+    await this.#enqueue(() => this.#writeScene(sceneId, sightings));
+  }
+
+  /* -------------------------------------------- */
+
+  /**
+   * Change the saved sightings once every earlier change is done.
+   * @template T
+   * @param {() => Promise<T>} task
+   * @returns {Promise<T>}
+   */
+  static #enqueue(task) {
+    const result = this.#storeQueue.then(task);
+    // A failed change must not hold up the next one
+    this.#storeQueue = result.then(() => {}, err => {
+      console.error("Situational Awareness | Failed to change saved sightings", err);
+    });
+    return result;
   }
 
   /* -------------------------------------------- */
@@ -976,16 +1120,18 @@ export class LastKnownPositions {
    * Store a list of sightings for one scene in the user's flags.
    * @param {string} sceneId
    * @param {LastKnownData[]} sightings
-   * @returns {Promise<void>}
+   * @returns {Promise<boolean>}   Whether they were saved
    */
   static async #writeScene(sceneId, sightings) {
     // An empty list is removed, so scenes without sightings leave nothing behind
     const value = sightings.length ? sightings : _del;
     try {
       await game.user.update({[`flags.${MODULE_ID}.${FLAG_KEY}.${sceneId}`]: value});
+      return true;
     }
     catch(err) {
       console.error("Situational Awareness | Failed to save sightings", err);
+      return false;
     }
   }
 
@@ -1016,7 +1162,7 @@ export class LastKnownPositions {
       if ( !stored.some(s => s.tokenId === tokenId) ) return;
       await this.#writeScene(sceneId, stored.filter(s => s.tokenId !== tokenId));
     };
-    this.#storeQueue = this.#storeQueue.then(forget);
+    this.#enqueue(forget);
   }
 
   /* -------------------------------------------- */
@@ -1045,9 +1191,38 @@ export class LastKnownPositions {
     let pending = this.#pendingStore.get(sighting.sceneId);
     if ( !pending ) this.#pendingStore.set(sighting.sceneId, pending = new Map());
     if ( !LastKnownPositions.#isNewer(sighting, pending.get(sighting.tokenId)) ) return;
-    // The range is checked once the user opens that scene
-    pending.set(sighting.tokenId, this.#trackingSettings().range ? {...sighting, unchecked: true} : sighting);
+    // Only a GM's query may report. The range is checked once the user opens that scene
+    const received = {...sighting, reported: false};
+    if ( this.#trackingSettings().range ) received.unchecked = true;
+    pending.set(sighting.tokenId, received);
     this.#storeSoon();
+  }
+
+  /* -------------------------------------------- */
+
+  /**
+   * Accept a sighting reported by a GM, whatever the settings say about tracking and sharing.
+   * @param {LastKnownData} sighting
+   * @returns {Promise<ReportResult>}
+   */
+  static async #receiveReport(sighting) {
+    const {tokenId, sceneId} = sighting;
+    if ( !game.scenes.get(sceneId)?.tokens.has(tokenId) ) throw new Error("The reported token does not exist");
+    if ( !this.#trackingSettings().enabled || !this.#keepsSightings() ) return "disabled";
+
+    if ( canvas.ready && (sceneId === canvas.scene?.id) ) {
+      // Tokens may count as visible until tracking starts, which clears the marker if this one is
+      const token = canvas.tokens.get(tokenId);
+      if ( this.#armed && token && this.#hasFound(token) ) return "visible";
+      this.#upsert(sighting);
+      return "placed";
+    }
+
+    let pending = this.#pendingStore.get(sceneId);
+    if ( !pending ) this.#pendingStore.set(sceneId, pending = new Map());
+    pending.set(tokenId, sighting);
+    await this.#enqueue(() => this.#storeScene(sceneId));
+    return this.#unsaved.has(sighting) ? "failed" : "stored";
   }
 
   /* -------------------------------------------- */
@@ -1082,7 +1257,8 @@ export class LastKnownPositions {
     const kind = token && !token.visible ? this.#trackingKind(token) : null;
     if ( !kind || !this.#inRange(sighting) ) return;
     if ( LastKnownPositions.#isNewer(sighting, this.#sightings.get(sighting.tokenId)) ) {
-      this.#upsert({...sighting, ally: kind === "ally"});
+      // Only a GM's query may report
+      this.#upsert({...sighting, ally: kind === "ally", reported: false});
     }
   }
 
@@ -1121,23 +1297,48 @@ export class LastKnownPositions {
   /* -------------------------------------------- */
 
   /**
-   * Save the collected sightings for other scenes. Each save waits for the previous one,
-   * so it reads a list which already holds every earlier sighting.
+   * Save the collected sightings for other scenes.
+   */
+  static #storePending() {
+    for ( const sceneId of this.#pendingStore.keys() ) this.#enqueue(() => this.#storeScene(sceneId));
+  }
+
+  /* -------------------------------------------- */
+
+  /**
+   * Save the sightings collected for one scene along with those already saved for it. Nothing is
+   * left to save if the user opened the scene meanwhile. Must run in the queue, so it reads a list
+   * which already holds every earlier sighting.
+   * @param {string} sceneId
    * @returns {Promise<void>}
    */
-  static async #storePending() {
-    const batches = this.#pendingStore;
-    this.#pendingStore = new Map();
-    const store = async () => {
-      for ( const [sceneId, pending] of batches ) {
-        const stored = game.user.getFlag(MODULE_ID, FLAG_KEY)?.[sceneId] ?? [];
-        const kept = stored.filter(s => !LastKnownPositions.#isNewer(pending.get(s.tokenId), s));
-        const added = [...pending.values()].filter(s => !kept.some(k => k.tokenId === s.tokenId));
-        await this.#writeScene(sceneId, kept.concat(added));
-      }
-    };
-    this.#storeQueue = this.#storeQueue.then(store);
-    await this.#storeQueue;
+  static async #storeScene(sceneId) {
+    const pending = this.#pendingStore.get(sceneId);
+    if ( !pending?.size ) return;
+    const batch = new Map(pending);
+    const stored = game.user.getFlag(MODULE_ID, FLAG_KEY)?.[sceneId] ?? [];
+    const kept = stored.filter(s => !LastKnownPositions.#replaces(batch.get(s.tokenId), s));
+    const added = [...batch.values()].filter(s => !kept.some(k => k.tokenId === s.tokenId));
+    const saved = await this.#writeScene(sceneId, kept.concat(added));
+    for ( const [tokenId, sighting] of batch ) {
+      if ( !saved ) this.#unsaved.add(sighting);
+      // Newer ones may have arrived during the save
+      if ( pending.get(tokenId) === sighting ) pending.delete(tokenId);
+    }
+    if ( !pending.size && (this.#pendingStore.get(sceneId) === pending) ) this.#pendingStore.delete(sceneId);
+  }
+
+  /* -------------------------------------------- */
+
+  /**
+   * Does a sighting which just arrived replace the saved one for the same token? A report always
+   * does, even if the GM turned back the world clock since.
+   * @param {LastKnownData|undefined} arrived
+   * @param {LastKnownData|undefined} saved
+   * @returns {boolean}
+   */
+  static #replaces(arrived, saved) {
+    return !!arrived?.reported || LastKnownPositions.#isNewer(arrived, saved);
   }
 
   /* -------------------------------------------- */
