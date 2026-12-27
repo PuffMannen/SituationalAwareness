@@ -12,7 +12,9 @@
  * @property {string|null} img         Token texture path, used when the style shows the token image
  * @property {number} worldTime        game.time.worldTime at the sighting
  * @property {{id: string, round: number}|null} combat   Active combat at the sighting
- * @property {number} seenAt           Real-world timestamp of the sighting, on the server clock so users agree on order
+ * @property {number} seenAt           When it was seen, on the server clock so users agree on order: milliseconds since
+ *                                     the world was launched, negative if before. Saved sightings and those given out
+ *                                     by the API have milliseconds since the epoch instead
  * @property {boolean} [reported]     Whether a GM reported it through the API, instead of anyone seeing the token
  * @property {boolean} [unchecked]     Received for a scene the user was not viewing, so not yet measured against
  *                                     the sighting range

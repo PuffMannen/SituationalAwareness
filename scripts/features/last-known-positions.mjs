@@ -370,12 +370,16 @@ export class LastKnownPositions {
   /* -------------------------------------------- */
 
   /**
-   * Copy a sighting for use outside this module, with its age in rounds.
+   * Copy a sighting for use outside this module, dated in real time and with its age in rounds.
    * @param {LastKnownData} sighting
    * @returns {LastKnownData & {age: number}}
    */
   static #export(sighting) {
-    return {...foundry.utils.deepClone(sighting), age: this.#ageInRounds(sighting)};
+    return {
+      ...foundry.utils.deepClone(sighting),
+      seenAt: sighting.seenAt + LastKnownPositions.#launchTime(),
+      age: this.#ageInRounds(sighting)
+    };
   }
 
   /* -------------------------------------------- */
@@ -519,7 +523,7 @@ export class LastKnownPositions {
     canvas.interface.addChild(this.#container);
 
     // Saved sightings, plus shared ones for this scene which are still waiting to be saved
-    const stored = game.user.getFlag(MODULE_ID, FLAG_KEY)?.[canvas.scene.id] ?? [];
+    const stored = this.#readScene(canvas.scene.id);
     const pending = this.#pendingStore.get(canvas.scene.id);
     this.#pendingStore.delete(canvas.scene.id);
     let dropped = false;
@@ -1117,6 +1121,33 @@ export class LastKnownPositions {
   /* -------------------------------------------- */
 
   /**
+   * When the world was launched, by this user's clock, in milliseconds since the epoch. The server
+   * clock counts from there. Users agree on the server clock, but their own clocks may differ, so
+   * sightings are dated on the server clock and turned into real time only to save them.
+   * @returns {number}
+   */
+  static #launchTime() {
+    return Date.now() - game.time.serverTime;
+  }
+
+  /* -------------------------------------------- */
+
+  /**
+   * The saved sightings of one scene, dated on the current server clock. Those from before the world
+   * was launched get a negative date, so anything seen since is newer. Versions up to 0.4.2 saved
+   * dates counted from an unknown launch, which end up older than any other.
+   * @param {string} sceneId
+   * @returns {LastKnownData[]}
+   */
+  static #readScene(sceneId) {
+    const stored = game.user.getFlag(MODULE_ID, FLAG_KEY)?.[sceneId] ?? [];
+    const launchTime = LastKnownPositions.#launchTime();
+    return stored.map(s => ({...s, seenAt: s.seenAt - launchTime}));
+  }
+
+  /* -------------------------------------------- */
+
+  /**
    * Store a list of sightings for one scene in the user's flags.
    * @param {string} sceneId
    * @param {LastKnownData[]} sightings
@@ -1124,7 +1155,8 @@ export class LastKnownPositions {
    */
   static async #writeScene(sceneId, sightings) {
     // An empty list is removed, so scenes without sightings leave nothing behind
-    const value = sightings.length ? sightings : _del;
+    const launchTime = LastKnownPositions.#launchTime();
+    const value = sightings.length ? sightings.map(s => ({...s, seenAt: s.seenAt + launchTime})) : _del;
     try {
       await game.user.update({[`flags.${MODULE_ID}.${FLAG_KEY}.${sceneId}`]: value});
       return true;
@@ -1148,8 +1180,8 @@ export class LastKnownPositions {
     if ( tokenId === null ) this.#pendingStore.delete(sceneId);
     else pending?.delete(tokenId);
     const forget = async () => {
-      const stored = game.user.getFlag(MODULE_ID, FLAG_KEY)?.[sceneId];
-      if ( !stored ) return;
+      const stored = this.#readScene(sceneId);
+      if ( !stored.length ) return;
       if ( tokenId === null ) {
         try {
           await game.user.update({[`flags.${MODULE_ID}.${FLAG_KEY}.${sceneId}`]: _del});
@@ -1316,7 +1348,7 @@ export class LastKnownPositions {
     const pending = this.#pendingStore.get(sceneId);
     if ( !pending?.size ) return;
     const batch = new Map(pending);
-    const stored = game.user.getFlag(MODULE_ID, FLAG_KEY)?.[sceneId] ?? [];
+    const stored = this.#readScene(sceneId);
     const kept = stored.filter(s => !LastKnownPositions.#replaces(batch.get(s.tokenId), s));
     const added = [...batch.values()].filter(s => !kept.some(k => k.tokenId === s.tokenId));
     const saved = await this.#writeScene(sceneId, kept.concat(added));

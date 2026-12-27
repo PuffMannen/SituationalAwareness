@@ -79,7 +79,7 @@ api.getProximityGroup();             // The same for the tokens this user looks 
 api.refresh();                       // Re-evaluate all features
 ```
 
-A sighting is a copy. It holds `tokenId`, `sceneId`, the center `x` and `y`, `direction` in radians or null, `ally`, `reported`, and `age` in rounds, among others.
+A sighting is a copy. It holds `tokenId`, `sceneId`, the center `x` and `y`, `direction` in radians or null, `ally`, `reported`, `seenAt` in milliseconds since the epoch, and `age` in rounds, among others.
 
 ### Reporting a sighting
 
